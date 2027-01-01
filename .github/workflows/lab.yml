@@ -1,0 +1,32 @@
+name: lab
+on:
+  push:
+    branches: ["lab/**"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: rust
+jobs:
+  old-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+      - name: the code of 92e80a4 with the new tests
+        run: |
+          python3 - <<'PY'
+          p='crates/cpd-finder/src/source.rs'; s=open(p,encoding='utf-8').read()
+          i=s.index('    let (mut letters, mut stray)'); j=s.index('    let mut text = String::with_capacity'); open(p,'w',encoding='utf-8').write(s[:i]+s[j:])
+          p='crates/cpd/src/index.rs'; s=open(p,encoding='utf-8').read(); a='            text.sources[0].bytes = size;\n'; assert s.count(a)==1
+          open(p,'w',encoding='utf-8').write(s.replace(a,'            let _ = (size, &mut text);\n'))
+          PY
+          git diff --stat
+      - run: |
+          cargo test -p cpd-finder --lib source::tests::old 2>&1 | grep -E "^test |panicked|left|right|result" || true
+      - run: |
+          cargo test -p jscpd older 2>&1 | grep -E "^test |panicked|left|right|result" || true
