@@ -1,0 +1,72 @@
+name: lab
+on:
+  push:
+    branches: ["lab/**"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: rust
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+          components: clippy, rustfmt
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest,cargo-deny
+      - run: cargo fmt --check
+      - run: cargo build --workspace --locked
+      - name: demo
+        run: |
+          mkdir demo
+          printf '// Gr\xf6\xdfe\nfunction total(items, rate) {\n  let sum = 0;\n  for (const item of items) {\n    if (item.price > 10 && item.count !== 0) {\n      sum += item.price * item.count;\n    } else {\n      sum -= item.discount / 2;\n    }\n  }\n  return { sum, tax: sum * rate, when: Date.now() };\n}\n' > demo/a.js
+          cp demo/a.js demo/b.js
+          ls target/debug | head -20
+          ./target/debug/jscpd demo --threshold 0 || echo "exit $?"
+          rm -rf demo
+      - run: cargo nextest run --workspace --profile ci --no-fail-fast
+      - if: always()
+        run: cargo clippy --workspace -- -D warnings
+      - if: always()
+        run: cargo deny check
+      - if: always()
+        run: git diff --exit-code
+  old-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+      - run: git checkout HEAD~2 -- crates/cpd-finder/src crates/cpd-reporter/src crates/cpd/src && rm -f crates/cpd-finder/src/source.rs && git status --short
+      - name: demo
+        run: |
+          cargo build --workspace
+          mkdir demo
+          printf '// Gr\xf6\xdfe\nfunction total(items, rate) {\n  let sum = 0;\n  for (const item of items) {\n    if (item.price > 10 && item.count !== 0) {\n      sum += item.price * item.count;\n    } else {\n      sum -= item.discount / 2;\n    }\n  }\n  return { sum, tax: sum * rate, when: Date.now() };\n}\n' > demo/a.js
+          cp demo/a.js demo/b.js
+          ./target/debug/jscpd demo --threshold 0; echo "exit $?"
+          rm -rf demo
+      - run: cargo test -p cpd-finder --test encodings_integration || true
+      - run: cargo test -p cpd-reporter --test reporters_integration older || true
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - id: msrv
+        run: echo "version=$(sed -nE 's/^rust-version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - run: cargo --version && cargo check --workspace --all-targets --locked
