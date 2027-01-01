@@ -1,0 +1,71 @@
+name: lab
+on:
+  push:
+    branches: ["lab/**"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: rust
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+          components: clippy, rustfmt
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest,cargo-deny
+      - run: cargo fmt --check
+      - run: cargo build --workspace --locked
+      - name: demo
+        run: |
+          mkdir demo
+          printf '// Gr\xf6\xdfe\nfunction total(items, rate) {\n  let sum = 0;\n  for (const item of items) {\n    if (item.price > 10 && item.count !== 0) {\n      sum += item.price * item.count;\n    } else {\n      sum -= item.discount / 2;\n    }\n  }\n  return { sum, tax: sum * rate, when: Date.now() };\n}\n' > demo/a.js
+          cp demo/a.js demo/b.js
+          ls target/debug | head -20
+          ./target/debug/jscpd demo --threshold 0 || echo "exit $?"
+          rm -rf demo
+      - run: cargo nextest run --workspace --profile ci --no-fail-fast
+      - if: always()
+        run: cargo clippy --workspace -- -D warnings
+      - if: always()
+        run: cargo deny check
+      - if: always()
+        run: git diff --exit-code
+  old-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+      - name: the code of 92e80a4 with the new tests
+        run: |
+          python3 - <<'PY'
+          p='crates/cpd-finder/src/source.rs'; s=open(p,encoding='utf-8').read()
+          i=s.index('    let (mut letters, mut stray)'); j=s.index('    let mut text = String::with_capacity'); open(p,'w',encoding='utf-8').write(s[:i]+s[j:])
+          p='crates/cpd/src/index.rs'; s=open(p,encoding='utf-8').read(); a='            text.sources[0].bytes = size;\n'; assert s.count(a)==1
+          open(p,'w',encoding='utf-8').write(s.replace(a,'            let _ = (size, &mut text);\n'))
+          PY
+          git diff --stat
+      - run: cargo test -p cpd-finder --lib source:: 2>&1 | grep -E "^test |panicked|left|right|result" || true
+      - run: cargo test -p jscpd --lib older 2>&1 | grep -E "^test |panicked|left|right|result" || true
+  jcl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+      - run: cargo build --workspace --locked
+      - run: |
+          git clone -q --filter=blob:none https://github.com/project-jedi/jcl /tmp/jcl && git -C /tmp/jcl checkout -q cf16d5d
+          ./target/debug/jscpd /tmp/jcl --format pascal 2>&1 | tail -12
